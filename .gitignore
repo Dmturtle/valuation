@@ -43,3 +43,5 @@ next-env.d.ts
 # project
 .superpowers/
 data/private/
+
+.vercel
