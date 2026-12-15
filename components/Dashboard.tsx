@@ -18,6 +18,7 @@ import { decodeState, encodeState } from '@/lib/urlState';
 import { costOfEquity } from '@/lib/wacc';
 import type { Assumptions, BaseInputs, Kind, Scenario, ValuationResult } from '@/lib/types';
 import { fmt, pct, won } from '@/components/format';
+import PctInput from '@/components/PctInput';
 
 const company = loadCompany();
 const base: BaseInputs = baseInputsOf(company);
@@ -40,13 +41,14 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
     ...Object.fromEntries(defaultScenarios.map((s) => [s.id, s.assumptions])),
     ...(restored.usedFallback ? {} : { [restored.scenarioId]: restored.assumptions }),
   }));
+  const [sens, setSens] = useState<Record<string, number>>(() => Object.fromEntries(defaultScenarios.map((x) => [x.id, x.caseSensitivity])));
   const [probs, setProbs] = useState(defaultCases.map((c) => c.probability));
   const [fromId, setFromId] = useState(defaultScenarios.find((s) => s.id !== restored.scenarioId)!.id);
   const [shareUrl, setShareUrl] = useState('');
 
   const live: Scenario[] = useMemo(
-    () => defaultScenarios.map((s) => ({ ...s, assumptions: edits[s.id] })),
-    [edits],
+    () => defaultScenarios.map((s) => ({ ...s, assumptions: edits[s.id], caseSensitivity: sens[s.id] })),
+    [edits, sens],
   );
   const sel = live.find((s) => s.id === selectedId)!;
   const a = sel.assumptions;
@@ -81,19 +83,16 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
     }
   }
 
-  const setA = (patch: Partial<Assumptions>) => setEdits((e) => ({ ...e, [sel.id]: { ...e[sel.id], ...patch } }));
-  const setPath = (table: 'segmentGrowth' | 'segmentMargin', id: string, i: number, v: number) =>
+  const setA = (patch: Partial<Assumptions>) => { setShareUrl(''); setEdits((e) => ({ ...e, [sel.id]: { ...e[sel.id], ...patch } })); };
+  const setPath = (table: 'segmentGrowth' | 'segmentMargin', id: string, i: number, v: number) => {
+    setShareUrl('');
     setEdits((e) => {
       const cur = e[sel.id];
       const path = cur[table][id].map((x, k) => (k === i ? v : x));
       return { ...e, [sel.id]: { ...cur, [table]: { ...cur[table], [id]: path } } };
     });
-  const reset = () => setEdits((e) => ({ ...e, [sel.id]: defaultScenarios.find((s) => s.id === sel.id)!.assumptions }));
-
-  const num = (text: string, apply: (v: number) => void, scale = 100) => {
-    const v = parseFloat(text);
-    if (Number.isFinite(v)) apply(v / scale);
   };
+  const reset = () => { setShareUrl(''); setEdits((e) => ({ ...e, [sel.id]: defaultScenarios.find((s) => s.id === sel.id)!.assumptions })); };
 
   let summary: string[] = [];
   if ('m' in matrix) {
@@ -141,7 +140,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
       <h1>전략 시나리오별 기업가치 — {company.name} ({company.ticker})</h1>
       <p className="muted">세 가지 전략을 DCF로 비교하는 스터디용 도구입니다. 금액은 억원, 주당 가치는 원입니다.</p>
       <div className="banner">
-        <b>예시 가정입니다.</b> 공시에서 확인한 값(<Badge kind="확인" />)은 2025 실적과 시장 값뿐이고, 전략별 성장률·이익률·투자(<Badge kind="가정" />)는 예시이니 직접 조정하세요. 투자 권유가 아닙니다.
+        <b>예시 가정입니다.</b> 공시에서 확인한 값(<Badge kind="확인" />)은 2025 실적과 시장 값뿐이고, 전략별 성장률·이익률·투자(<Badge kind="가정" />)는 예시이니 직접 조정하세요. 투자 권유가 아닙니다. 이 앱은 학습·분석용이며 투자 자문이 아닙니다.
         {restored.usedFallback && initialQuery ? ' 공유 링크의 값이 올바르지 않아 기본값으로 시작했습니다.' : ''}
       </div>
 
@@ -150,7 +149,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
         {summary.length ? <ul>{summary.map((t) => <li key={t}>{t}</li>)}</ul> : <p>입력 오류로 요약을 만들 수 없습니다.</p>}
         {price && (
           <p className="small muted">
-            참고: {price.asOf} 종가 {won(price.value)} <Badge kind="확인" />. 위 가치는 {company.valuationDate} 기준이며, 아래 이월값은 자기자본비용으로 {years.toFixed(2)}년 이월한 단순 근사입니다.
+            참고: {price.asOf} 종가 {won(price.value)} <Badge kind={price.kind} />. 위 가치는 {company.valuationDate} 기준이며, 아래 이월값은 자기자본비용으로 {years.toFixed(2)}년 이월한 단순 근사입니다.
             시장가와의 차이는 시장이 더 높은 성장이나 더 낮은 할인율을 반영한다는 뜻일 수 있고, 이 도구는 어느 쪽이 맞는지 판단하지 않습니다.
           </p>
         )}
@@ -186,9 +185,15 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
         <p className="small muted">확률은 외부 여건에만 붙입니다(전략에는 붙이지 않음). 기본값 25/50/25는 <Badge kind="가정" />입니다. 여건은 성장률·이익률에 가감치를 더합니다.</p>
         <div className="row">
           {caseList.map((c, i) => (
-            <label key={c.id}>{c.name} 확률(%) <input type="number" step="5" value={+(probs[i] * 100).toFixed(2)} onChange={(e) => num(e.target.value, (v) => setProbs((p) => p.map((x, k) => (k === i ? v : x))))} /></label>
+            <label key={c.id}>{c.name} 확률(%) <PctInput step="5" value={probs[i]} onValue={(v) => setProbs((p) => p.map((x, k) => (k === i ? v : x)))} /></label>
           ))}
           <span className="small muted">합계 {pct(probs.reduce((s, x) => s + x, 0), 0)} (100%여야 계산)</span>
+        </div>
+        <div className="row small">
+          {live.map((s) => (
+            <label key={s.id}>{s.name.split(' · ')[0]} 여건 민감도(배) <PctInput step="0.1" scale={1} value={sens[s.id]} onValue={(v) => setSens((p) => ({ ...p, [s.id]: v }))} /></label>
+          ))}
+          <span className="muted"><Badge kind="가정" /> Bear/Bull 가감치에 곱하는 값. 1=표준, 클수록 여건에 민감(AI 1.5, 관계사 0.6이 기본값)</span>
         </div>
         {'error' in matrix ? <div className="flag">{matrix.error}</div> : (
           <div className="scroll"><table>
@@ -235,13 +240,13 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
 
         <h3>가정 (파란 글씨 = 직접 입력, 단위 %)</h3>
         <div className="row">
-          <label>WACC <input type="number" step="0.1" value={+(a.wacc * 100).toFixed(2)} onChange={(e) => num(e.target.value, (v) => setA({ wacc: v }))} /></label>
-          <label>영구성장률 <input type="number" step="0.1" value={+(a.terminalGrowth * 100).toFixed(2)} onChange={(e) => num(e.target.value, (v) => setA({ terminalGrowth: v }))} /></label>
-          <label>RONIC <input type="number" step="0.5" value={+(a.ronic * 100).toFixed(2)} onChange={(e) => num(e.target.value, (v) => setA({ ronic: v }))} /></label>
-          <label>감가상각/매출 <input type="number" step="0.1" value={+(a.daRatio * 100).toFixed(2)} onChange={(e) => num(e.target.value, (v) => setA({ daRatio: v }))} /></label>
-          <label>CAPEX/매출 <input type="number" step="0.1" value={+(a.capexRatio * 100).toFixed(2)} onChange={(e) => num(e.target.value, (v) => setA({ capexRatio: v }))} /></label>
-          <label>운전자본/매출증가 <input type="number" step="0.1" value={+(a.nwcRatio * 100).toFixed(2)} onChange={(e) => num(e.target.value, (v) => setA({ nwcRatio: v }))} /></label>
-          <label>세율 <input type="number" step="0.5" value={+(a.taxRate * 100).toFixed(2)} onChange={(e) => num(e.target.value, (v) => setA({ taxRate: v }))} /></label>
+          <label>WACC <PctInput step="0.1" value={a.wacc} onValue={(v) => setA({ wacc: v })} /></label>
+          <label>영구성장률 <PctInput step="0.1" value={a.terminalGrowth} onValue={(v) => setA({ terminalGrowth: v })} /></label>
+          <label>RONIC <PctInput step="0.5" value={a.ronic} onValue={(v) => setA({ ronic: v })} /></label>
+          <label>감가상각/매출 <PctInput step="0.1" value={a.daRatio} onValue={(v) => setA({ daRatio: v })} /></label>
+          <label>CAPEX/매출 <PctInput step="0.1" value={a.capexRatio} onValue={(v) => setA({ capexRatio: v })} /></label>
+          <label>운전자본/매출증가 <PctInput step="0.1" value={a.nwcRatio} onValue={(v) => setA({ nwcRatio: v })} /></label>
+          <label>세율 <PctInput step="0.5" value={a.taxRate} onValue={(v) => setA({ taxRate: v })} /></label>
           <label><input type="checkbox" checked={a.midYear} onChange={(e) => setA({ midYear: e.target.checked })} /> 기중 할인(mid-year)</label>
         </div>
         <div className="scroll"><table>
@@ -249,12 +254,12 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
           <tbody>{base.segments.map((sg) => (
             <tr key={sg.id}>
               <td>{sg.name}</td>
-              {a.segmentGrowth[sg.id].map((v, i) => <td key={`g${i}`}><input type="number" step="0.5" value={+(v * 100).toFixed(2)} onChange={(e) => num(e.target.value, (x) => setPath('segmentGrowth', sg.id, i, x))} /></td>)}
-              {a.segmentMargin[sg.id].map((v, i) => <td key={`m${i}`}><input type="number" step="0.5" value={+(v * 100).toFixed(2)} onChange={(e) => num(e.target.value, (x) => setPath('segmentMargin', sg.id, i, x))} /></td>)}
+              {a.segmentGrowth[sg.id].map((v, i) => <td key={`g${i}`}><PctInput step="0.5" value={v} onValue={(x) => setPath('segmentGrowth', sg.id, i, x)} /></td>)}
+              {a.segmentMargin[sg.id].map((v, i) => <td key={`m${i}`}><PctInput step="0.5" value={v} onValue={(x) => setPath('segmentMargin', sg.id, i, x)} /></td>)}
             </tr>))}
           </tbody>
         </table></div>
-        <p className="small muted">WACC는 기본값이 CAPM(무위험 {pct(sel.waccInputs.rf, 2)} + 베타 {sel.waccInputs.beta} × MRP {pct(sel.waccInputs.erp, 1)})에서 나온 값입니다. 직접 바꾸면 자기자본비용(이월 계산)과는 따로 움직입니다.</p>
+        <p className="small muted">감가상각은 이익률(EBIT)에 이미 반영돼 있고 현금흐름에는 다시 더해지므로, 감가상각만 올리면 영업이익은 그대로인데 가치가 오릅니다. 기본값은 세 전략 모두 같게 두었습니다. WACC는 기본값이 CAPM(무위험 {pct(sel.waccInputs.rf, 2)} + 베타 {sel.waccInputs.beta} × MRP {pct(sel.waccInputs.erp, 1)})에서 나온 값입니다. 직접 바꾸면 자기자본비용(이월 계산)과는 따로 움직입니다.</p>
 
         {'error' in selEval && <div className="flag">계산 불가: {selEval.error}</div>}
         {flags.length === 0 && result && <div className="okbox">검산 경고 없음</div>}
@@ -267,7 +272,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
               <thead><tr><th>항목</th>{result.rows.map((r) => <th key={r.year}>{r.year}F</th>)}</tr></thead>
               <tbody>
                 {([
-                  ['매출', (r) => r.revenue], ['EBITDA', (r) => r.ebitda], ['영업이익(EBIT)', (r) => r.ebit], ['법인세(-)', (r) => -r.tax],
+                  ...base.segments.map((sg) => [`  매출 · ${sg.name}`, (r: ValuationResult['rows'][number]) => r.segmentRevenue[sg.id]] as [string, (r: ValuationResult['rows'][number]) => number]), ['매출', (r) => r.revenue], ['EBITDA', (r) => r.ebitda], ['영업이익(EBIT)', (r) => r.ebit], ['법인세(-)', (r) => -r.tax],
                   ['NOPAT', (r) => r.nopat], ['감가상각비 가산', (r) => r.da], ['운전자본 증가(-)', (r) => -r.dNwc], ['CAPEX(-)', (r) => -r.capex],
                   ['FCFF', (r) => r.fcff], ['기간(년)', (r) => r.period], ['할인계수', (r) => r.discountFactor], ['FCFF 현재가치', (r) => r.pvFcff],
                 ] as [string, (r: ValuationResult['rows'][number]) => number][]).map(([label, f]) => (
@@ -328,6 +333,16 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
             {price && <tr><td>종가({price.asOf})</td><td>{fmt(price.value)}</td><td style={{ textAlign: 'left', whiteSpace: 'normal' }}><Badge kind={price.kind} /> {price.source}</td></tr>}
           </tbody>
         </table></div>
+        <h3>연결 실적 추이 (억원)</h3>
+        <table style={{ maxWidth: 520 }}>
+          <thead><tr><th>연도</th><th>매출</th><th>영업이익</th><th>영업이익률</th></tr></thead>
+          <tbody>{company.history.map((h) => <tr key={h.year}><td>{h.year}</td><td>{fmt(h.revenue.value)}</td><td>{fmt(h.operatingIncome.value)}</td><td>{pct(h.operatingIncome.value / h.revenue.value)}</td></tr>)}</tbody>
+        </table>
+        <h3>연결 현금흐름 (억원)</h3>
+        <table style={{ maxWidth: 520 }}>
+          <thead><tr><th>연도</th><th>영업</th><th>투자</th><th>재무</th><th>패턴</th></tr></thead>
+          <tbody>{company.cashflows.map((c) => <tr key={c.year}><td>{c.year}</td><td>{fmt(c.cfo.value)}</td><td>{fmt(c.cfi.value)}</td><td>{fmt(c.cff.value)}</td><td>{classifyCashflowPattern(c.cfo.value, c.cfi.value, c.cff.value).signs}</td></tr>)}</tbody>
+        </table>
         <h3>현금흐름 패턴 (2025): {stage.signs} → {stage.stage}</h3>
         <p className="small">{stage.label}. 영업 {fmt(lastCf.cfo.value)} / 투자 {fmt(lastCf.cfi.value)} / 재무 {fmt(lastCf.cff.value)} (억원, 연결 현금흐름표)</p>
       </section>

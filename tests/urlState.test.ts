@@ -5,12 +5,12 @@ import { assumptionsFixture as A } from './fixtures';
 
 const fallback: Scenario[] = [
   {
-    id: 's1', name: 'S1', summary: '', assumptions: A,
+    id: 's1', name: 'S1', summary: '', caseSensitivity: 1, assumptions: A,
     waccInputs: { rf: 0.03, erp: 0.05, beta: 1, preTaxKd: 0.04, taxRate: 0.25, debtWeight: 0.2 },
     rationale: {}, execution: { prerequisites: [], risks: [] },
   },
   {
-    id: 's2', name: 'S2', summary: '', assumptions: { ...A, wacc: 0.09 },
+    id: 's2', name: 'S2', summary: '', caseSensitivity: 1, assumptions: { ...A, wacc: 0.09 },
     waccInputs: { rf: 0.03, erp: 0.05, beta: 1, preTaxKd: 0.04, taxRate: 0.25, debtWeight: 0.2 },
     rationale: {}, execution: { prerequisites: [], risks: [] },
   },

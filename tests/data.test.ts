@@ -58,9 +58,14 @@ describe('scenarios and cases', () => {
     expect(Object.keys(s.assumptions.segmentGrowth).sort()).toEqual(['cloud', 'ito', 'logistics', 'si']);
     expect(s.execution.prerequisites.length).toBeGreaterThan(0);
     expect(s.execution.risks.length).toBeGreaterThan(0);
-    for (const key of ['growth', 'margin', 'investment', 'wacc', 'terminalGrowth']) {
+    expect(s.caseSensitivity).toBeGreaterThanOrEqual(0);
+    for (const key of ['caseSensitivity', 'growth', 'margin', 'investment', 'wacc', 'terminalGrowth']) {
       expect(s.rationale[key]?.text.length).toBeGreaterThan(10);
     }
+  });
+
+  it('감가상각 비율은 세 전략이 같다(EBIT 불변 상태에서 DA만 올리면 가치가 오르는 착시 방지)', () => {
+    expect(new Set(scenarios.map((s) => s.assumptions.daRatio)).size).toBe(1);
   });
 
   it('여건 확률의 합이 1이다', () => {

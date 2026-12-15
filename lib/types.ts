@@ -80,6 +80,8 @@ export interface Scenario {
   id: string;
   name: string;
   summary: string;
+  /** 외부 여건(Bear/Bull)의 성장·이익률 가감치에 곱하는 배수. 1 = 표준, 클수록 여건에 민감. */
+  caseSensitivity: number;
   assumptions: Assumptions;
   waccInputs: WaccInputs;
   rationale: Record<string, { text: string; kind: Kind }>;

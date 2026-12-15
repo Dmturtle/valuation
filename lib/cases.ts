@@ -2,13 +2,13 @@ import { valueScenario } from '@/lib/dcf';
 import type { Assumptions, BaseInputs, Case, Scenario } from '@/lib/types';
 
 /** 모든 세그먼트·연도의 성장률과 이익률에 여건 가감치를 더한 새 가정을 돌려준다(입력은 바꾸지 않는다). */
-export function applyCase(a: Assumptions, c: Case): Assumptions {
+export function applyCase(a: Assumptions, c: Case, sensitivity = 1): Assumptions {
   const shift = (table: Record<string, number[]>, delta: number) =>
     Object.fromEntries(Object.entries(table).map(([id, path]) => [id, path.map((v) => v + delta)]));
   return {
     ...a,
-    segmentGrowth: shift(a.segmentGrowth, c.growthDelta),
-    segmentMargin: shift(a.segmentMargin, c.marginDelta),
+    segmentGrowth: shift(a.segmentGrowth, c.growthDelta * sensitivity),
+    segmentMargin: shift(a.segmentMargin, c.marginDelta * sensitivity),
   };
 }
 
@@ -33,9 +33,13 @@ export function decisionMatrix(base: BaseInputs, scenarios: Scenario[], cases: C
   const total = cases.reduce((s, c) => s + c.probability, 0);
   if (Math.abs(total - 1) > 1e-9) throw new Error('여건 확률의 합은 1이어야 합니다.');
 
+  if (scenarios.some((s) => !(Number.isFinite(s.caseSensitivity) && s.caseSensitivity >= 0))) {
+    throw new Error('여건 민감도는 0 이상의 숫자여야 합니다.');
+  }
+
   const rows: DecisionRow[] = scenarios.map((s) => {
     const values = Object.fromEntries(
-      cases.map((c) => [c.id, valueScenario(base, applyCase(s.assumptions, c)).perShare]),
+      cases.map((c) => [c.id, valueScenario(base, applyCase(s.assumptions, c, s.caseSensitivity)).perShare]),
     );
     return {
       scenarioId: s.id,

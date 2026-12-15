@@ -4,10 +4,11 @@ import { valueScenario } from '@/lib/dcf';
 import type { Case, Scenario } from '@/lib/types';
 import { assumptionsFixture as A, baseFixture as B } from './fixtures';
 
-const scenario = (id: string, margin: number): Scenario => ({
+const scenario = (id: string, margin: number, caseSensitivity = 1): Scenario => ({
   id,
   name: id,
   summary: '',
+  caseSensitivity,
   assumptions: { ...A, segmentMargin: { a: [margin, margin, margin, margin, margin] } },
   waccInputs: { rf: 0.03, erp: 0.05, beta: 1, preTaxKd: 0.04, taxRate: 0.25, debtWeight: 0.2 },
   rationale: {},
@@ -26,6 +27,12 @@ describe('applyCase', () => {
     expect(out.segmentMargin.a[0]).toBeCloseTo(0.09, 9);
     expect(A.segmentGrowth.a[0]).toBe(0.1);
     expect(A.segmentMargin.a[0]).toBe(0.1);
+  });
+  it('민감도 배수는 가감치만 키우고 base 여건에는 영향이 없다', () => {
+    const out = applyCase(A, cases[0], 2);
+    expect(out.segmentGrowth.a[0]).toBeCloseTo(0.04, 9);
+    expect(out.segmentMargin.a[0]).toBeCloseTo(0.08, 9);
+    expect(applyCase(A, cases[1], 3).segmentGrowth.a[0]).toBeCloseTo(0.1, 9);
   });
 });
 
@@ -55,5 +62,26 @@ describe('decisionMatrix', () => {
     expect(() =>
       decisionMatrix(B, [s1], [{ ...cases[0], probability: -0.25 }, { ...cases[1], probability: 0.75 }, { ...cases[2], probability: 0.5 }]),
     ).toThrow();
+  });
+});
+
+describe('decisionMatrix — 전략별 여건 민감도', () => {
+  it('민감도가 큰 전략은 Bear에서 더 낮고 Bull에서 더 높으며 base 값은 같다', () => {
+    const calm = decisionMatrix(B, [scenario('x', 0.1, 1)], cases).rows[0];
+    const wild = decisionMatrix(B, [scenario('x', 0.1, 2)], cases).rows[0];
+    expect(wild.values.base).toBeCloseTo(calm.values.base, 9);
+    expect(wild.values.bear).toBeLessThan(calm.values.bear);
+    expect(wild.values.bull).toBeGreaterThan(calm.values.bull);
+  });
+  it('기대값 1위와 최악 1위가 갈릴 수 있다', () => {
+    const risky = scenario('risky', 0.12, 3);
+    const safe = scenario('safe', 0.11, 0.2);
+    const m = decisionMatrix(B, [risky, safe], cases);
+    expect(m.bestExpected).toBe('risky');
+    expect(m.bestWorst).toBe('safe');
+  });
+  it('음수·비유한 민감도는 거부한다', () => {
+    expect(() => decisionMatrix(B, [scenario('x', 0.1, -1)], cases)).toThrow();
+    expect(() => decisionMatrix(B, [scenario('x', 0.1, NaN)], cases)).toThrow();
   });
 });
