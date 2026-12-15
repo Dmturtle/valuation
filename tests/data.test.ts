@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { cases } from '@/data/cases';
-import { scenarios } from '@/data/scenarios/samsung-sds';
-import { baseInputsOf, loadCompany } from '@/lib/company';
+import { registry } from '@/data/registry';
+import { baseInputsOf } from '@/lib/company';
 import { valueScenario } from '@/lib/dcf';
+import { decodeState, encodeState } from '@/lib/urlState';
 import { computeWacc } from '@/lib/wacc';
 
 /** kind 가 '확인'인데 source 가 비어 있는 항목의 경로를 모은다. */
@@ -15,8 +16,29 @@ function findUnsourced(node: unknown, path = '$'): string[] {
   return own.concat(Object.entries(o).flatMap(([k, v]) => findUnsourced(v, `${path}.${k}`)));
 }
 
-describe('company data', () => {
-  const company = loadCompany();
+describe('registry', () => {
+  it('회사 id와 전략 id는 모두 서로 다르다', () => {
+    expect(new Set(registry.map((e) => e.id)).size).toBe(registry.length);
+    const ids = registry.flatMap((e) => e.scenarios.map((s) => s.id));
+    expect(new Set(ids).size).toBe(ids.length);
+    expect(registry.map((e) => e.id)).toEqual(['samsung-sds', 'kt']);
+  });
+
+  it('공유 링크는 전략 id로 회사를 되찾는다', () => {
+    for (const e of registry) {
+      const s = e.scenarios[1];
+      const q = encodeState({ scenarioId: s.id, assumptions: s.assumptions });
+      for (const other of registry) {
+        const r = decodeState(q, other.scenarios);
+        expect(r.usedFallback).toBe(other.id !== e.id);
+      }
+    }
+  });
+});
+
+describe.each(registry.map((e) => [e.id, e] as const))('%s data', (_id, e) => {
+  const company = e.company;
+  const base = baseInputsOf(company);
 
   it('확인 표시가 붙은 모든 값에 출처가 있다', () => {
     expect(findUnsourced(company)).toEqual([]);
@@ -28,46 +50,46 @@ describe('company data', () => {
     expect(findUnsourced(broken)).toEqual(['$.netDebt']);
   });
 
-  it('사업부 매출 합이 공시 연결 매출(139,299억)과 1억 이내로 맞는다', () => {
+  it('사업부 매출 합이 공시 연결 매출과 1억 이내로 맞는다', () => {
     const sum = company.segments.reduce((s, x) => s + x.revenue, 0);
-    const reported = company.history.find((h) => h.year === 2025)!.revenue.value;
+    const reported = company.history.find((h) => h.year === company.baseYear)!.revenue.value;
     expect(Math.abs(sum - reported)).toBeLessThan(1);
   });
 
   it('baseInputsOf 가 값을 그대로 옮긴다', () => {
-    const b = baseInputsOf(company);
-    expect(b.baseYear).toBe(2025);
-    expect(b.shares).toBe(77377800);
-    expect(b.unit).toBe(1e8);
-    expect(b.netDebt).toBeCloseTo(-55631.4, 6);
-    expect(b.segments.map((s) => s.id)).toEqual(['cloud', 'si', 'ito', 'logistics']);
-  });
-});
-
-describe('scenarios and cases', () => {
-  const base = baseInputsOf(loadCompany());
-
-  it('시나리오 3개이고 id 가 서로 다르다', () => {
-    expect(scenarios).toHaveLength(3);
-    expect(new Set(scenarios.map((s) => s.id)).size).toBe(3);
+    expect(base.baseYear).toBe(company.baseYear);
+    expect(base.shares).toBe(company.shares.value);
+    expect(base.unit).toBe(1e8);
+    expect(base.netDebt).toBeCloseTo(company.netDebt.value, 6);
+    expect(base.segments.map((s) => s.id)).toEqual(company.segments.map((s) => s.id));
   });
 
-  it.each(scenarios.map((s) => [s.id, s] as const))('%s: 계산이 통과하고 WACC 가 구성 입력과 같다', (_id, s) => {
-    expect(() => valueScenario(base, s.assumptions)).not.toThrow();
-    expect(s.assumptions.wacc).toBeCloseTo(computeWacc(s.waccInputs), 12);
-    expect(Object.keys(s.assumptions.segmentGrowth).sort()).toEqual(['cloud', 'ito', 'logistics', 'si']);
-    expect(s.execution.prerequisites.length).toBeGreaterThan(0);
-    expect(s.execution.risks.length).toBeGreaterThan(0);
-    expect(s.caseSensitivity).toBeGreaterThanOrEqual(0);
-    for (const key of ['caseSensitivity', 'growth', 'margin', 'investment', 'wacc', 'terminalGrowth']) {
-      expect(s.rationale[key]?.text.length).toBeGreaterThan(10);
+  it('전략은 3개이고 계산이 통과하며 WACC가 구성 입력과 같다', () => {
+    expect(e.scenarios).toHaveLength(3);
+    for (const s of e.scenarios) {
+      expect(() => valueScenario(base, s.assumptions)).not.toThrow();
+      expect(s.assumptions.wacc).toBeCloseTo(computeWacc(s.waccInputs), 12);
+      expect(Object.keys(s.assumptions.segmentGrowth).sort()).toEqual(company.segments.map((x) => x.id).sort());
+      expect(Object.keys(s.assumptions.segmentMargin).sort()).toEqual(company.segments.map((x) => x.id).sort());
+      expect(s.caseSensitivity).toBeGreaterThanOrEqual(0);
+      expect(s.execution.prerequisites.length).toBeGreaterThan(0);
+      expect(s.execution.risks.length).toBeGreaterThan(0);
+      for (const key of ['caseSensitivity', 'growth', 'margin', 'investment', 'wacc', 'terminalGrowth']) {
+        expect(s.rationale[key]?.text.length).toBeGreaterThan(10);
+      }
     }
   });
 
   it('감가상각 비율은 세 전략이 같다(EBIT 불변 상태에서 DA만 올리면 가치가 오르는 착시 방지)', () => {
-    expect(new Set(scenarios.map((s) => s.assumptions.daRatio)).size).toBe(1);
+    expect(new Set(e.scenarios.map((s) => s.assumptions.daRatio)).size).toBe(1);
   });
 
+  it('CAPEX 비율은 감가상각 비율 이상이다(자산이 영구히 줄어드는 가정 방지)', () => {
+    for (const s of e.scenarios) expect(s.assumptions.capexRatio).toBeGreaterThanOrEqual(s.assumptions.daRatio);
+  });
+});
+
+describe('cases', () => {
   it('여건 확률의 합이 1이다', () => {
     expect(cases.reduce((s, c) => s + c.probability, 0)).toBeCloseTo(1, 12);
     expect(cases.map((c) => c.id)).toEqual(['bear', 'base', 'bull']);

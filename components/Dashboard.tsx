@@ -3,10 +3,10 @@
 import { useMemo, useState } from 'react';
 import { Bar, BarChart, Cell, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cases as defaultCases } from '@/data/cases';
-import { scenarios as defaultScenarios } from '@/data/scenarios/samsung-sds';
+import { registry, type RegistryEntry } from '@/data/registry';
 import { driverLabel, valueBridge, type Driver } from '@/lib/bridge';
 import { decisionMatrix, type DecisionMatrix } from '@/lib/cases';
-import { baseInputsOf, loadCompany } from '@/lib/company';
+import { baseInputsOf } from '@/lib/company';
 import { classifyCashflowPattern } from '@/lib/cashflowPattern';
 import { valueScenario } from '@/lib/dcf';
 import { toCsv } from '@/lib/exportCsv';
@@ -20,11 +20,9 @@ import type { Assumptions, BaseInputs, Kind, Scenario, ValuationResult } from '@
 import { fmt, pct, won } from '@/components/format';
 import PctInput from '@/components/PctInput';
 
-const company = loadCompany();
-const base: BaseInputs = baseInputsOf(company);
-const price = company.price;
+const bases: Record<string, BaseInputs> = Object.fromEntries(registry.map((e) => [e.id, baseInputsOf(e.company)]));
 
-function safeValue(a: Assumptions): { result: ValuationResult } | { error: string } {
+function safeValue(base: BaseInputs, a: Assumptions): { result: ValuationResult } | { error: string } {
   try {
     return { result: valueScenario(base, a) };
   } catch (e) {
@@ -44,8 +42,12 @@ const Chip = ({ name, color }: { name: string; color: string }) => (
 
 const Badge = ({ kind }: { kind: Kind }) => <span className={`badge ${kind}`}>{kind}</span>;
 
-export default function Dashboard({ initialQuery }: { initialQuery: string }) {
-  const restored = useMemo(() => decodeState(initialQuery, defaultScenarios), [initialQuery]);
+function CompanyView({ entry, initialQuery }: { entry: RegistryEntry; initialQuery: string }) {
+  const company = entry.company;
+  const defaultScenarios = entry.scenarios;
+  const base = bases[entry.id];
+  const price = company.price;
+  const restored = useMemo(() => decodeState(initialQuery, defaultScenarios), [initialQuery, defaultScenarios]);
   const [selectedId, setSelectedId] = useState(restored.scenarioId);
   const [edits, setEdits] = useState<Record<string, Assumptions>>(() => ({
     ...Object.fromEntries(defaultScenarios.map((s) => [s.id, s.assumptions])),
@@ -58,7 +60,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
 
   const live: Scenario[] = useMemo(
     () => defaultScenarios.map((s) => ({ ...s, assumptions: edits[s.id], caseSensitivity: sens[s.id] })),
-    [edits, sens],
+    [edits, sens, defaultScenarios],
   );
   const sel = live.find((s) => s.id === selectedId)!;
   const a = sel.assumptions;
@@ -66,7 +68,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
   const colorOf = Object.fromEntries(live.map((s, i) => [s.id, COLORS[i % COLORS.length]]));
   const caseList = defaultCases.map((c, i) => ({ ...c, probability: probs[i] }));
 
-  const evals = useMemo(() => Object.fromEntries(live.map((s) => [s.id, safeValue(s.assumptions)])), [live]);
+  const evals = useMemo(() => Object.fromEntries(live.map((s) => [s.id, safeValue(base, s.assumptions)])), [live, base]);
   const selEval = evals[sel.id];
   const result = 'result' in selEval ? selEval.result : null;
 
@@ -213,7 +215,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
             const ev = evals[s.id];
             const ok = 'result' in ev;
             return (
-              <button key={s.id} className={`card ${s.id === sel.id ? 'on' : ''}`} style={{ borderTopColor: colorOf[s.id], ...(s.id === sel.id ? { borderColor: colorOf[s.id], background: `${colorOf[s.id]}14` } : {}) }} onClick={() => { setSelectedId(s.id); setShareUrl(''); if (fromId === s.id) setFromId(live.find((x) => x.id !== s.id)!.id); }}>
+              <button key={s.id} className={`card ${s.id === sel.id ? 'on' : ''}`} style={{ borderTopColor: colorOf[s.id], ...(s.id === sel.id ? { borderLeftColor: colorOf[s.id], borderRightColor: colorOf[s.id], borderBottomColor: colorOf[s.id], background: `${colorOf[s.id]}14` } : {}) }} onClick={() => { setSelectedId(s.id); setShareUrl(''); if (fromId === s.id) setFromId(live.find((x) => x.id !== s.id)!.id); }}>
                 <div className="ctitle"><Chip name={s.name} color={colorOf[s.id]} /> {parts(s.name).title}</div>
                 <div className="small muted">{s.summary}</div>
                 {ok ? (
@@ -259,7 +261,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
           {live.map((s) => (
             <label key={s.id}>{s.name.split(' · ')[0]} 여건 민감도(배) <PctInput step="0.1" scale={1} value={sens[s.id]} onValue={(v) => setSens((p) => ({ ...p, [s.id]: v }))} /></label>
           ))}
-          <span className="muted"><Badge kind="가정" /> Bear/Bull 가감치에 곱하는 값. 1=표준, 클수록 여건에 민감(AI 1.5, 관계사 0.6이 기본값)</span>
+          <span className="muted"><Badge kind="가정" /> Bear/Bull 가감치에 곱하는 값. 1=표준, 클수록 여건에 민감(기본값과 근거는 아래 4번 항목의 근거 목록 참고)</span>
         </div>
         {'error' in matrix ? <div className="flag">{matrix.error}</div> : (
           <div className="scroll"><table>
@@ -415,5 +417,23 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
 
       <p className="small muted">한계: 3개 재무제표 모델·부채 스케줄·자산접근법·상대가치평가·Reverse DCF는 아직 넣지 않았습니다. 2026년 분기 실적과 최신 순현금은 기준 데이터에 반영하지 않았습니다.</p>
     </main>
+  );
+}
+
+export default function Dashboard({ initialQuery }: { initialQuery: string }) {
+  const fromQuery = registry.find((e) => initialQuery && !decodeState(initialQuery, e.scenarios).usedFallback)?.id;
+  const [companyId, setCompanyId] = useState<string>(fromQuery ?? registry[0].id);
+  const entry = registry.find((e) => e.id === companyId)!;
+  return (
+    <>
+      <nav className="topbar" aria-label="회사 선택">
+        {registry.map((e) => (
+          <button key={e.id} className={`tab ${e.id === companyId ? 'on' : ''}`} onClick={() => setCompanyId(e.id)}>
+            {e.label}
+          </button>
+        ))}
+      </nav>
+      <CompanyView key={entry.id} entry={entry} initialQuery={entry.id === fromQuery ? initialQuery : ''} />
+    </>
   );
 }

@@ -1,4 +1,5 @@
-import raw from '@/data/companies/samsung-sds.json';
+import samsung from '@/data/companies/samsung-sds.json';
+import kt from '@/data/companies/kt.json';
 import type { BaseInputs, Kind, Segment, Sourced } from '@/lib/types';
 
 export interface CompanyData {
@@ -19,8 +20,10 @@ export interface CompanyData {
   history: { year: number; revenue: Sourced; operatingIncome: Sourced }[];
 }
 
-export function loadCompany(): CompanyData {
-  return raw as CompanyData;
+export type CompanyId = 'samsung-sds' | 'kt';
+
+export function loadCompany(id: CompanyId = 'samsung-sds'): CompanyData {
+  return (id === 'kt' ? kt : samsung) as CompanyData;
 }
 
 export function baseInputsOf(c: CompanyData): BaseInputs {
