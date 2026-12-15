@@ -8,7 +8,11 @@ export function computeWacc(w: WaccInputs): number {
   if (w.beta < 0) {
     throw new Error('베타는 0 이상이어야 합니다.');
   }
-  const costOfEquity = w.rf + w.beta * w.erp;
   const afterTaxKd = w.preTaxKd * (1 - w.taxRate);
-  return (1 - w.debtWeight) * costOfEquity + w.debtWeight * afterTaxKd;
+  return (1 - w.debtWeight) * costOfEquity(w) + w.debtWeight * afterTaxKd;
+}
+
+/** CAPM 자기자본비용: rf + β × ERP */
+export function costOfEquity(w: WaccInputs): number {
+  return w.rf + w.beta * w.erp;
 }
