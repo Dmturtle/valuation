@@ -2,7 +2,7 @@ import { computeWacc } from '@/lib/wacc';
 import type { Assumptions, Kind, Scenario, WaccInputs } from '@/lib/types';
 
 // 모든 수치는 "예시 가정"이다. 공시에서 나오는 것은 2025 실적(데이터 파일)뿐이고,
-// 전략이 성장률·이익률·투자에 미치는 영향은 윤오님이 조정할 가정이다.
+// 전략이 성장률·이익률·투자에 미치는 영향은 조정 가능한 가정이다.
 // 참고 사실(확인): 2025 클라우드 +15.4%, SI -3.4%, ITO -5.9%, 물류 -0.5%, IT서비스 영업이익률 12.6%, 물류 1.8%
 // (삼성SDS 2025년 4분기 실적발표 2026-01-22). 2026년 상반기: 클라우드 14,703억(+11.5%), SI 5,017억(-9.4%),
 // ITO 14,010억(-0.4%), 물류 36,977억(-0.7%), 1분기에 임직원 퇴직금 기준 변경에 따른 일회성 비용 1,120억 반영
@@ -59,7 +59,7 @@ function build(s: Spec): Scenario {
     id: s.id,
     name: s.name,
     caseSensitivity: s.caseSensitivity,
-    summary: `${s.summary} (예시 가정이며 윤오님이 조정합니다.)`,
+    summary: `${s.summary} (예시 가정입니다.)`,
     assumptions,
     waccInputs,
     rationale,

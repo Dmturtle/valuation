@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { Bar, BarChart, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { Bar, BarChart, Cell, CartesianGrid, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
 import { cases as defaultCases } from '@/data/cases';
 import { scenarios as defaultScenarios } from '@/data/scenarios/samsung-sds';
 import { driverLabel, valueBridge, type Driver } from '@/lib/bridge';
@@ -32,6 +32,16 @@ function safeValue(a: Assumptions): { result: ValuationResult } | { error: strin
   }
 }
 
+const COLORS = ['#1f5fbf', '#d9822b', '#2f8f5b', '#8a4fb3'];
+/** '전략 2 · AI Agent 사업 집중' → 번호 '전략 2'와 제목 'AI Agent 사업 집중' */
+const parts = (name: string) => {
+  const [no, ...rest] = name.split(' · ');
+  return { no, title: rest.join(' · ') || name };
+};
+const Chip = ({ name, color }: { name: string; color: string }) => (
+  <span className="chip" style={{ background: color }}>{parts(name).no}</span>
+);
+
 const Badge = ({ kind }: { kind: Kind }) => <span className={`badge ${kind}`}>{kind}</span>;
 
 export default function Dashboard({ initialQuery }: { initialQuery: string }) {
@@ -53,6 +63,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
   const sel = live.find((s) => s.id === selectedId)!;
   const a = sel.assumptions;
   const names = Object.fromEntries(live.map((s) => [s.id, s.name]));
+  const colorOf = Object.fromEntries(live.map((s, i) => [s.id, COLORS[i % COLORS.length]]));
   const caseList = defaultCases.map((c, i) => ({ ...c, probability: probs[i] }));
 
   const evals = useMemo(() => Object.fromEntries(live.map((s) => [s.id, safeValue(s.assumptions)])), [live]);
@@ -67,6 +78,46 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [live, probs]);
+
+  const rev0 = base.segments.reduce((t, x) => t + x.revenue, 0);
+  const stats = Object.fromEntries(
+    live.map((s) => {
+      const ev = evals[s.id];
+      if (!('result' in ev)) return [s.id, null];
+      const r = ev.result;
+      const row = 'm' in matrix ? matrix.m.rows.find((x) => x.scenarioId === s.id) : undefined;
+      const vs = row ? Object.values(row.values) : [];
+      return [s.id, {
+        perShare: r.perShare,
+        cagr: Math.pow(r.rows[4].revenue / rev0, 1 / 5) - 1,
+        margin: r.rows[4].ebit / r.rows[4].revenue,
+        lo: vs.length ? Math.min(...vs) : NaN,
+        hi: vs.length ? Math.max(...vs) : NaN,
+      }];
+    }),
+  );
+  const valid = Object.values(stats).filter((x): x is NonNullable<typeof x> => x !== null);
+  const avgPerShare = valid.reduce((t, x) => t + x.perShare, 0) / (valid.length || 1);
+  const bestId = (key: 'perShare' | 'cagr' | 'margin' | 'lo') => {
+    const ids = live.filter((s) => stats[s.id] && Number.isFinite(stats[s.id]![key]));
+    return ids.length ? ids.reduce((a, b) => (stats[b.id]![key] > stats[a.id]![key] ? b : a)).id : '';
+  };
+  const best = { perShare: bestId('perShare'), cagr: bestId('cagr'), margin: bestId('margin'), lo: bestId('lo') };
+
+  const idByName = Object.fromEntries(live.map((s) => [s.name, s.id]));
+  const decorate = (line: string) => {
+    const esc = (t: string) => t.replace(/[.*+?^$()|[\]\\{}]/g, '\\$&');
+    const pattern = new RegExp('(' + live.map((s) => esc(s.name)).join('|') + ')');
+    return line.split(pattern).map((chunk, i) =>
+      idByName[chunk] ? (
+        <span key={i} style={{ whiteSpace: 'nowrap' }}>
+          <Chip name={chunk} color={colorOf[idByName[chunk]]} /> <b>{parts(chunk).title}</b>
+        </span>
+      ) : (
+        chunk
+      ),
+    );
+  };
 
   const years = price ? yearsBetween(company.valuationDate, price.asOf) : 0;
   const rolled = (s: Scenario, perShare: number) => rollForward(perShare, costOfEquity(s.waccInputs), years);
@@ -115,7 +166,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
     ? matrix.m.rows.map((r) => {
         const vs = Object.values(r.values);
         const lo = Math.min(...vs);
-        return { name: names[r.scenarioId], lo: Math.round(lo), span: Math.round(Math.max(...vs) - lo) };
+        return { name: `${parts(names[r.scenarioId]).no} ${parts(names[r.scenarioId]).title}`, color: colorOf[r.scenarioId], lo: Math.round(lo), span: Math.round(Math.max(...vs) - lo) };
       })
     : [];
 
@@ -146,7 +197,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
 
       <section>
         <h2>1. 결론 요약 <span className="small muted">(규칙 기반 문장, AI 생성 아님)</span></h2>
-        {summary.length ? <ul>{summary.map((t) => <li key={t}>{t}</li>)}</ul> : <p>입력 오류로 요약을 만들 수 없습니다.</p>}
+        {summary.length ? <ul>{summary.map((t) => <li key={t}>{decorate(t)}</li>)}</ul> : <p>입력 오류로 요약을 만들 수 없습니다.</p>}
         {price && (
           <p className="small muted">
             참고: {price.asOf} 종가 {won(price.value)} <Badge kind={price.kind} />. 위 가치는 {company.valuationDate} 기준이며, 아래 이월값은 자기자본비용으로 {years.toFixed(2)}년 이월한 단순 근사입니다.
@@ -156,18 +207,33 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
       </section>
 
       <section>
-        <h2>2. 전략 비교 <span className="small muted">(카드를 눌러 선택)</span></h2>
+        <h2>2. 전략 비교 <span className="small muted">(카드를 눌러 선택, ▲ = 세 전략 중 가장 높음)</span></h2>
         <div className="grid3">
           {live.map((s) => {
             const ev = evals[s.id];
             const ok = 'result' in ev;
             return (
-              <button key={s.id} className={`card ${s.id === sel.id ? 'on' : ''}`} onClick={() => { setSelectedId(s.id); setShareUrl(''); if (fromId === s.id) setFromId(live.find((x) => x.id !== s.id)!.id); }}>
-                <b>{s.name}</b>
+              <button key={s.id} className={`card ${s.id === sel.id ? 'on' : ''}`} style={{ borderTopColor: colorOf[s.id], ...(s.id === sel.id ? { borderColor: colorOf[s.id], background: `${colorOf[s.id]}14` } : {}) }} onClick={() => { setSelectedId(s.id); setShareUrl(''); if (fromId === s.id) setFromId(live.find((x) => x.id !== s.id)!.id); }}>
+                <div className="ctitle"><Chip name={s.name} color={colorOf[s.id]} /> {parts(s.name).title}</div>
                 <div className="small muted">{s.summary}</div>
                 {ok ? (
                   <>
                     <div className="big">{won(ev.result.perShare)}</div>
+                    {stats[s.id] && (
+                      <div className="small" style={{ color: stats[s.id]!.perShare >= avgPerShare ? '#1b7a43' : '#b3261e', fontWeight: 600 }}>
+                        세 전략 평균 대비 {stats[s.id]!.perShare >= avgPerShare ? '+' : ''}{pct(stats[s.id]!.perShare / avgPerShare - 1)}
+                      </div>
+                    )}
+                    {stats[s.id] && (
+                      <table className="mini">
+                        <tbody>
+                          <tr className={best.cagr === s.id ? 'top' : ''}><td>매출 성장(연평균)</td><td>{pct(stats[s.id]!.cagr)}{best.cagr === s.id ? ' ▲' : ''}</td></tr>
+                          <tr className={best.margin === s.id ? 'top' : ''}><td>{base.baseYear + 5} 영업이익률</td><td>{pct(stats[s.id]!.margin)}{best.margin === s.id ? ' ▲' : ''}</td></tr>
+                          <tr className={best.lo === s.id ? 'top' : ''}><td>최악 여건 값</td><td>{fmt(stats[s.id]!.lo)}{best.lo === s.id ? ' ▲' : ''}</td></tr>
+                          <tr><td>Bear ~ Bull 범위</td><td>{fmt(stats[s.id]!.lo)} ~ {fmt(stats[s.id]!.hi)}</td></tr>
+                        </tbody>
+                      </table>
+                    )}
                     <div className="small">기준일 주당 가치 · EV {fmt(ev.result.enterpriseValue)}억 · WACC {pct(s.assumptions.wacc)}</div>
                     {price && <div className="small">{price.asOf} 이월 {won(rolled(s, ev.result.perShare))} (현재가 대비 {pct(rolled(s, ev.result.perShare) / price.value - 1, 0)})</div>}
                   </>
@@ -200,7 +266,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
             <thead><tr><th>전략</th>{caseList.map((c) => <th key={c.id}>{c.name}</th>)}<th>기대값</th><th>최악</th><th>최대 후회</th></tr></thead>
             <tbody>{matrix.m.rows.map((r) => (
               <tr key={r.scenarioId}>
-                <td>{names[r.scenarioId]}</td>
+                <td><Chip name={names[r.scenarioId]} color={colorOf[r.scenarioId]} /> {parts(names[r.scenarioId]).title}</td>
                 {caseList.map((c) => <td key={c.id}>{fmt(r.values[c.id])}</td>)}
                 <td className={r.scenarioId === matrix.m.bestExpected ? 'hl' : ''}>{fmt(r.expected)}</td>
                 <td className={r.scenarioId === matrix.m.bestWorst ? 'hl' : ''}>{fmt(r.worst)}</td>
@@ -220,7 +286,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
                   <YAxis type="category" dataKey="name" width={120} />
                   <Tooltip formatter={(v) => fmt(Number(v))} />
                   <Bar dataKey="lo" stackId="a" fill="transparent" isAnimationActive={false} />
-                  <Bar dataKey="span" stackId="a" fill="#1f5fbf" isAnimationActive={false} />
+                  <Bar dataKey="span" stackId="a" isAnimationActive={false}>{football.map((f) => <Cell key={f.name} fill={f.color} />)}</Bar>
                   {price && <ReferenceLine x={price.value} stroke="#b3261e" strokeDasharray="4 4" />}
                 </BarChart>
               </ResponsiveContainer>
@@ -230,7 +296,7 @@ export default function Dashboard({ initialQuery }: { initialQuery: string }) {
       </section>
 
       <section>
-        <h2>4. 선택한 전략: {sel.name}</h2>
+        <h2>4. 선택한 전략: <Chip name={sel.name} color={colorOf[sel.id]} /> {parts(sel.name).title}</h2>
         <div className="row" style={{ marginBottom: 8 }}>
           <button className="act" onClick={download} disabled={!result}>DCF 표 CSV 받기</button>
           <button className="act sub" onClick={share}>공유 링크 만들기</button>
